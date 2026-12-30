@@ -110,9 +110,11 @@ python3 scripts/artex_kit.py sync-visibility --agents worker,pentest,mainagent,r
 As ferramentas próprias `browse` e `webdrive` estão em `deploy/custom-tools/` e
 podem ser registradas pela mesma API (`POST /api/tools/custom`).
 
-> **webdrive:** foi reescrito em claro a partir do `browse` e do schema documentado.
-> Faça um teste de fumaça (um fluxo de login simples num alvo de teste) antes de
-> usar com cliente.
+> **webdrive:** reescrito em claro a partir do `browse` e do schema documentado.
+> Passou num teste de fumaça na imagem de worker com browser (Chromium 156):
+> `goto`/`type`/`click`/`read`/`js`/`screenshot`, além de `cookies` e `local_storage`,
+> funcionando e com saída JSON. Ainda assim, valide um fluxo de login real no alvo
+> antes do uso com cliente.
 
 ## 7. Dreamer por hora (opcional)
 
