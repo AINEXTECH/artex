@@ -1,0 +1,3 @@
+#!/bin/sh
+# Worker cliente: httpx ja respeita HTTP(S)_PROXY; so desliga o auto-update.
+exec /opt/tools/bin/httpx -duc "$@"

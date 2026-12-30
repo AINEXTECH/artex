@@ -1,0 +1,18 @@
+# Worker equipado para o perfil endurecido — derivado do worker padrao do ARTEX.
+# Ferramentas por copia local da imagem do painel (artex:local). NENHUM download:
+# build com --network=none. Exclui forca bruta (hydra/john/hashcat).
+FROM artex-worker:local
+
+# Binarios reais (Go/Rust estaticos) ficam fora do PATH; o PATH recebe os wrappers.
+COPY --from=artex:local /usr/local/bin/nuclei  /opt/tools/bin/nuclei
+COPY --from=artex:local /usr/local/bin/httpx   /opt/tools/bin/httpx
+COPY --from=artex:local /usr/local/bin/katana  /opt/tools/bin/katana
+COPY --from=artex:local /usr/local/bin/dalfox  /opt/tools/bin/dalfox
+COPY --from=artex:local /opt/sqlmap            /opt/sqlmap
+COPY --from=artex:local /opt/nuclei-templates  /opt/nuclei-templates
+
+# Wrappers: nuclei/katana/sqlmap/dalfox nao leem HTTP(S)_PROXY sozinhos (testado),
+# e o worker nao tem rota direta. Os wrappers passam o proxy da tarefa e desligam
+# auto-update e OAST. COPY roda como root (o worker roda como 10001, sem RUN).
+COPY --chmod=0755 wrappers/ /usr/local/bin/
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates

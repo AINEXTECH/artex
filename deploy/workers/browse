@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# browse <url> [--wait N] [--shot /caminho.png]
+# Renderiza a pagina (JS/SPA), sai pelo proxy da tarefa (HTTPS_PROXY) para ser
+# gravado pela captura, confia na CA de captura por SPKI pin, e imprime JSON com
+# texto renderizado, titulo e as requisicoes XHR/fetch observadas.
+import sys, os, json, time, subprocess
+try:
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
+except Exception as e:
+    print(json.dumps({"error": "selenium indisponivel: %s" % e})); sys.exit(2)
+
+def arg(flag, default=None):
+    return sys.argv[sys.argv.index(flag)+1] if flag in sys.argv else default
+
+if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+    print(json.dumps({"error": "uso: browse <url> [--wait N] [--shot arquivo.png]"})); sys.exit(2)
+
+url = sys.argv[1]
+wait = int(arg("--wait", "10"))
+shot = arg("--shot")
+proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+         or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "")
+ca = "/etc/artex-capture/ca.pem"
+
+o = Options()
+o.binary_location = os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium")
+for a in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+          "--disable-gpu", "--window-size=1366,900",
+          "--user-data-dir=/tmp/chrome-%d" % os.getpid()):
+    o.add_argument(a)
+if proxy:
+    o.add_argument("--proxy-server=" + proxy)
+# Confia so na CA de captura (SPKI pin), sem desligar verificacao global.
+spki = ""
+if os.path.exists(ca):
+    try:
+        spki = subprocess.check_output(
+            "openssl x509 -in %s -pubkey -noout | openssl pkey -pubin -outform der "
+            "| openssl dgst -sha256 -binary | openssl enc -base64" % ca,
+            shell=True, stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        spki = ""
+if spki:
+    o.add_argument("--ignore-certificate-errors-spki-list=" + spki)
+elif os.path.exists(ca):
+    o.add_argument("--ignore-certificate-errors")
+o.set_capability("goog:loggingPrefs", {"performance": "ALL"})
+
+try:
+    d = webdriver.Chrome(service=Service(executable_path=os.environ.get("CHROMEDRIVER_BIN", "/usr/bin/chromedriver")), options=o)
+except Exception as e:
+    print(json.dumps({"error": "falha ao iniciar chromium: %s" % e})); sys.exit(3)
+
+try:
+    d.set_page_load_timeout(wait + 25)
+    err = ""
+    try:
+        d.get_log("performance")  # descarta ruido pre-navegacao (chrome://new-tab)
+    except Exception:
+        pass
+    try:
+        d.get(url)
+    except Exception as e:
+        err = str(e)
+    time.sleep(wait)
+    text = d.execute_script("return document.body ? document.body.innerText : ''") or ""
+    raw_html = d.execute_script("return document.documentElement.outerHTML") or ""
+    html_len = len(raw_html)
+    if not text.strip():
+        import re
+        t = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html)
+        t = re.sub(r"(?s)<[^>]+>", " ", t)
+        text = re.sub(r"\s+", " ", t).strip()
+    net = []
+    try:
+        for e in d.get_log("performance"):
+            try:
+                m = json.loads(e["message"])["message"]
+                meth = m.get("method")
+                if meth == "Network.requestWillBeSent":
+                    r = m["params"]["request"]
+                    net.append({"dir": "req", "method": r.get("method"), "url": r.get("url"), "type": m["params"].get("type")})
+                elif meth == "Network.responseReceived":
+                    r = m["params"]["response"]
+                    net.append({"dir": "resp", "status": r.get("status"), "url": r.get("url"), "mime": r.get("mimeType")})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    net = [r for r in net if str(r.get("url", "")).startswith(("http://", "https://"))]
+    if shot:
+        try: d.save_screenshot(shot)
+        except Exception: pass
+    out = {"final_url": d.current_url, "title": d.title, "nav_error": err,
+           "text": text[:8000], "text_len": len(text), "html_len": html_len,
+           "proxy": proxy, "spki_pinned": bool(spki), "requests": net[:150]}
+    print(json.dumps(out, ensure_ascii=False))
+finally:
+    try: d.quit()
+    except Exception: pass

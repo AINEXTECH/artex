@@ -1,0 +1,8 @@
+#!/bin/sh
+# Worker cliente: dalfox sempre pelo proxy da tarefa (--insecure: a captura re-assina o TLS).
+R=/opt/tools/bin/dalfox
+P="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-}}}"
+case "${1:-}" in server|payload|mcp|completion|help|version|-h|--help|-V|--version|"") exec "$R" "$@";; esac
+for a in "$@"; do case "$a" in --proxy|--proxy=*) exec "$R" "$@";; esac; done
+[ -n "$P" ] && exec "$R" "$@" --proxy "$P" --insecure
+exec "$R" "$@"

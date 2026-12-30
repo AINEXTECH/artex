@@ -1,0 +1,17 @@
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ARG NO_PROXY
+ENV HTTP_PROXY=${HTTP_PROXY} HTTPS_PROXY=${HTTPS_PROXY} NO_PROXY=${NO_PROXY} \
+    http_proxy=${HTTP_PROXY} https_proxy=${HTTPS_PROXY} no_proxy=${NO_PROXY}
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY sandbox/ ./sandbox/
+COPY internal/managementnet/ ./internal/managementnet/
+COPY cmd/artex-egress-proxy/ ./cmd/artex-egress-proxy/
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
+    -o /out/artex-egress-proxy ./cmd/artex-egress-proxy
+FROM artex-egress-proxy:local
+COPY --from=build /out/artex-egress-proxy /usr/local/bin/artex-egress-proxy

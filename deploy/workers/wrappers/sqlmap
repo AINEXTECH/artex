@@ -1,0 +1,6 @@
+#!/bin/sh
+# Worker cliente: sqlmap sob python3, nao interativo (--batch) e sempre pelo proxy da tarefa.
+P="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-}}}"
+for a in "$@"; do case "$a" in --proxy|--proxy=*) exec python3 /opt/sqlmap/sqlmap.py --batch "$@";; esac; done
+[ -n "$P" ] && exec python3 /opt/sqlmap/sqlmap.py --batch --proxy="$P" "$@"
+exec python3 /opt/sqlmap/sqlmap.py --batch "$@"

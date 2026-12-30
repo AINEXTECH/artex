@@ -1,0 +1,40 @@
+[Unit]
+Description=web-gw (busca na web do ARTEX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=webgw
+Group=webgw
+UMask=0027
+EnvironmentFile=-/etc/web-gw/web-gw.env
+ExecStart=/usr/bin/python3 -I /opt/web-gw/web_gw.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_INET AF_UNIX
+ReadWritePaths=/var/log/web-gw
+# firewall do próprio serviço (eBPF): só a rede do painel e o Squid
+IPAddressDeny=any
+# Modo direto: libere os IPs do upstream, ou comente este bloco. Modo com proxy: troque <PROXY_IP>.
+IPAddressAllow=10.231.1.0/24 localhost
+
+[Install]
+WantedBy=multi-user.target

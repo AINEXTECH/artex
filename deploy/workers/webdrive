@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+# webdrive — navegador Chromium INTERATIVO (Selenium) para o worker do ARTEX.
+#
+# Diferente de `browse` (passagem única), executa uma SEQUÊNCIA de ações para
+# exercitar a aplicação de verdade (login, abas, upload, fluxos de SPA) e provar
+# XSS refletido/stored/DOM, upload malicioso e prompt-injection via UI.
+#
+# Sai pelo proxy da tarefa (HTTPS_PROXY), para ser gravado pela captura, e confia
+# na CA de captura por SPKI pin (sem desligar a verificação TLS global). Só alcança
+# alvos no escopo da tarefa — o egress recusa fora de escopo.
+#
+# Entrada: um JSON (argv[1] ou stdin) com:
+#   url            (obrigatório) URL inicial
+#   cookies        header de cookie, ex.: "auth=...; authdata=..."
+#   local_storage  objeto chave->valor, ex.: {"access_token":"..."}
+#   steps          lista de ações (ver abaixo)
+#   wait           segundos após carregar (default 8)
+#   shot           caminho de screenshot final
+#
+# Cada ação em steps é {"do": <tipo>, ...}:
+#   goto   {url}
+#   click  {by, sel}
+#   type   {by, sel, text, enter?, clear?}
+#   submit {by, sel}
+#   upload {by, sel, path}            sel = input[type=file], path no /workspace
+#   wait   {secs}  ou  {for, by}      (espera elemento aparecer)
+#   js     {code}                     execute_script, retorna o valor
+#   read   {by?, sel?, what:text|html}  sem sel = innerText do body
+#   screenshot {path}
+# by: css | xpath | id | name | text
+#
+# Saída: JSON com final_url, title, nav_error, o resultado de cada passo,
+# o texto do DOM e as requisições XHR/fetch observadas.
+# Só biblioteca padrão + selenium (presente na imagem do worker com browser).
+import sys, os, json, time, subprocess
+
+try:
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.common.keys import Keys
+    from selenium.webdriver.support.ui import WebDriverWait
+    from selenium.webdriver.support import expected_conditions as EC
+except Exception as e:
+    print(json.dumps({"error": "selenium indisponivel: %s" % e})); sys.exit(2)
+
+BY = {"css": By.CSS_SELECTOR, "xpath": By.XPATH, "id": By.ID,
+      "name": By.NAME, "text": By.LINK_TEXT}
+
+
+def load_input():
+    raw = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else sys.stdin.read()
+    try:
+        cfg = json.loads(raw)
+    except Exception as e:
+        print(json.dumps({"error": "json de entrada invalido: %s" % e})); sys.exit(2)
+    if not isinstance(cfg, dict) or not cfg.get("url"):
+        print(json.dumps({"error": "faltou 'url' no JSON de entrada"})); sys.exit(2)
+    return cfg
+
+
+def locator(step):
+    by = BY.get(step.get("by", "css"), By.CSS_SELECTOR)
+    return by, step.get("sel", "")
+
+
+def build_driver(proxy, ca):
+    o = Options()
+    o.binary_location = os.environ.get("CHROMIUM_BIN", "/usr/bin/chromium")
+    for a in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+              "--disable-gpu", "--window-size=1366,900",
+              "--user-data-dir=/tmp/chrome-%d" % os.getpid()):
+        o.add_argument(a)
+    if proxy:
+        o.add_argument("--proxy-server=" + proxy)
+    spki = ""
+    if os.path.exists(ca):
+        try:
+            spki = subprocess.check_output(
+                "openssl x509 -in %s -pubkey -noout | openssl pkey -pubin -outform der "
+                "| openssl dgst -sha256 -binary | openssl enc -base64" % ca,
+                shell=True, stderr=subprocess.DEVNULL).decode().strip()
+        except Exception:
+            spki = ""
+    if spki:
+        o.add_argument("--ignore-certificate-errors-spki-list=" + spki)
+    elif os.path.exists(ca):
+        o.add_argument("--ignore-certificate-errors")
+    o.set_capability("goog:loggingPrefs", {"performance": "ALL"})
+    d = webdriver.Chrome(service=Service(
+        executable_path=os.environ.get("CHROMEDRIVER_BIN", "/usr/bin/chromedriver")), options=o)
+    return d, bool(spki)
+
+
+def run_step(d, step):
+    act = step.get("do")
+    if act == "goto":
+        d.get(step["url"]); return {"do": act, "url": step["url"], "ok": True}
+    if act == "click":
+        by, sel = locator(step); d.find_element(by, sel).click(); return {"do": act, "sel": sel, "ok": True}
+    if act == "submit":
+        by, sel = locator(step); d.find_element(by, sel).submit(); return {"do": act, "sel": sel, "ok": True}
+    if act == "type":
+        by, sel = locator(step); el = d.find_element(by, sel)
+        if step.get("clear"):
+            el.clear()
+        el.send_keys(step.get("text", ""))
+        if step.get("enter"):
+            el.send_keys(Keys.RETURN)
+        return {"do": act, "sel": sel, "ok": True}
+    if act == "upload":
+        by, sel = locator(step); d.find_element(by, sel).send_keys(step["path"])
+        return {"do": act, "sel": sel, "path": step["path"], "ok": True}
+    if act == "wait":
+        if step.get("secs") is not None:
+            time.sleep(float(step["secs"])); return {"do": act, "secs": step["secs"], "ok": True}
+        by, sel = BY.get(step.get("by", "css"), By.CSS_SELECTOR), step.get("for", "")
+        WebDriverWait(d, int(step.get("timeout", 15))).until(
+            EC.presence_of_element_located((by, sel)))
+        return {"do": act, "for": sel, "ok": True}
+    if act == "js":
+        return {"do": act, "result": d.execute_script(step.get("code", "")), "ok": True}
+    if act == "read":
+        what = step.get("what", "text")
+        if step.get("sel"):
+            by, sel = locator(step); el = d.find_element(by, sel)
+            val = el.get_attribute("outerHTML") if what == "html" else el.text
+        else:
+            val = d.execute_script("return document.body ? document.body.innerText : ''") or ""
+        return {"do": act, "what": what, "value": (val or "")[:8000], "ok": True}
+    if act == "screenshot":
+        d.save_screenshot(step["path"]); return {"do": act, "path": step["path"], "ok": True}
+    return {"do": act, "ok": False, "error": "acao desconhecida"}
+
+
+def collect_net(d):
+    net = []
+    try:
+        for e in d.get_log("performance"):
+            try:
+                m = json.loads(e["message"])["message"]
+                meth = m.get("method")
+                if meth == "Network.requestWillBeSent":
+                    r = m["params"]["request"]
+                    net.append({"dir": "req", "method": r.get("method"), "url": r.get("url"),
+                                "type": m["params"].get("type")})
+                elif meth == "Network.responseReceived":
+                    r = m["params"]["response"]
+                    net.append({"dir": "resp", "status": r.get("status"), "url": r.get("url"),
+                                "mime": r.get("mimeType")})
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return [r for r in net if str(r.get("url", "")).startswith(("http://", "https://"))]
+
+
+def main():
+    cfg = load_input()
+    proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+             or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "")
+    ca = "/etc/artex-capture/ca.pem"
+    try:
+        d, spki = build_driver(proxy, ca)
+    except Exception as e:
+        print(json.dumps({"error": "falha ao iniciar chromium: %s" % e})); sys.exit(3)
+
+    results, err = [], ""
+    try:
+        d.set_page_load_timeout(60)
+        try:
+            d.get_log("performance")  # descarta ruido pre-navegacao
+        except Exception:
+            pass
+        # 1) abre a URL inicial (necessario para fixar origem antes de cookies/localStorage)
+        try:
+            d.get(cfg["url"])
+        except Exception as e:
+            err = str(e)
+        # 2) cookies
+        if cfg.get("cookies"):
+            for pair in str(cfg["cookies"]).split(";"):
+                if "=" in pair:
+                    k, v = pair.split("=", 1)
+                    try:
+                        d.add_cookie({"name": k.strip(), "value": v.strip()})
+                    except Exception:
+                        pass
+        # 3) localStorage
+        if isinstance(cfg.get("local_storage"), dict):
+            for k, v in cfg["local_storage"].items():
+                try:
+                    d.execute_script("window.localStorage.setItem(arguments[0], arguments[1]);", k, str(v))
+                except Exception:
+                    pass
+        # recarrega para aplicar sessao, se algo foi injetado
+        if cfg.get("cookies") or cfg.get("local_storage"):
+            try:
+                d.get(cfg["url"])
+            except Exception as e:
+                err = err or str(e)
+        # 4) passos
+        for step in (cfg.get("steps") or []):
+            try:
+                results.append(run_step(d, step))
+            except Exception as e:
+                results.append({"do": step.get("do"), "ok": False, "error": str(e)})
+        time.sleep(int(cfg.get("wait", 8)))
+        text = d.execute_script("return document.body ? document.body.innerText : ''") or ""
+        if cfg.get("shot"):
+            try:
+                d.save_screenshot(cfg["shot"])
+            except Exception:
+                pass
+        out = {"final_url": d.current_url, "title": d.title, "nav_error": err,
+               "steps": results, "text": text[:8000], "text_len": len(text),
+               "proxy": proxy, "spki_pinned": spki, "requests": collect_net(d)[:150]}
+        print(json.dumps(out, ensure_ascii=False))
+    finally:
+        try:
+            d.quit()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    main()

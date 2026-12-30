@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTEX: uma passagem do Dreamer numa tarefa (liga, espera, desliga)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/artex/dreamer-hourly.sh 6
+TimeoutStartSec=12min

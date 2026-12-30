@@ -1,0 +1,23 @@
+# Browser headless para o worker do perfil endurecido.
+# Chromium via apt Debian (deb.debian.org pelo Squid); nenhum download fora do apt.
+# Runtime roda como 10001 (o runner forca --user); build precisa de root para apt.
+FROM artex-worker:hardened
+
+USER root
+# apt usa o proxy do Squid passado por build-arg (http_proxy/https_proxy)
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      chromium chromium-driver python3-selenium \
+      fonts-liberation fonts-dejavu-core ca-certificates \
+      whois \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+# subfinder (enumeração passiva) é adicionado por deploy/scripts/install-worker-tools.sh,
+# que não está no apt do Debian. whois já entra acima.
+
+# helpers deterministicos de navegacao: passagem unica (browse) e interativo (webdrive)
+COPY --chmod=0755 browse /usr/local/bin/browse
+COPY --chmod=0755 webdrive /usr/local/bin/webdrive
+ENV CHROMIUM_BIN=/usr/bin/chromium \
+    CHROMEDRIVER_BIN=/usr/bin/chromedriver
+
+USER 10001:10001

@@ -1,0 +1,14 @@
+{
+  "key": "browse",
+  "description": "browse <url> [--wait N] [--shot arquivo.png]: Chromium headless que renderiza paginas com JavaScript/SPA saindo pelo proxy da tarefa (o trafego e gravado pela captura). Retorna JSON com final_url, title, o texto renderizado e a lista de requisicoes XHR/fetch (metodo/url/status/mime). Use para inspecionar apps SPA, descobrir rotas client-side e chamadas de API, e capturar o grafo real de requisicoes. Prefira ao curl para paginas que dependem de JavaScript. Requer a imagem de worker com browser (Chromium+Selenium); o binario 'browse' fica em /usr/local/bin.",
+  "schema": {},
+  "agents": [
+    "worker",
+    "pentest",
+    "retester"
+  ],
+  "enabled": true,
+  "kind": "shell",
+  "deferred": false,
+  "exec": {}
+}

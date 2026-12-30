@@ -1,0 +1,11 @@
+[Unit]
+Description=Host firewall (table inet host)
+Before=network-pre.target docker.service
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/host.nft
+ExecStop=/usr/sbin/nft delete table inet host
+[Install]
+WantedBy=multi-user.target

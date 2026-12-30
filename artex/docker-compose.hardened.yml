@@ -1,0 +1,82 @@
+# Override endurecido do ARTEX v0.7.2 (perfil de produção, sandbox obrigatório).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.hardened.yml ...
+# Nunca usar docker-compose.ghcr.yml (puxa a 0.7.1), update.sh ou install.sh.
+name: artex
+
+services:
+  postgres:
+    networks: !override
+      - db-net
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+
+  artex:
+    entrypoint: ["/app/artex"]
+    command: ["-addr", ":8787", "-proxy", ":8788"]
+    extra_hosts: !reset []
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    ports: !override
+      - "127.0.0.1:8787:8787"
+    networks: !override
+      - default
+      - runner-net
+      - capture-net
+      - db-net
+    volumes:
+      - ./skills:/app/skills:rw
+    environment:
+      ARTEX_SANDBOX: required
+      ARTEX_STATEFUL_GUARD: "on"
+      ARTEX_SHARED_BROWSER: "false"
+      ARTEX_UPDATE_CHECK: ""
+      ARTEX_DNS_RESOLVERS: "off"
+      ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-quiet}
+      ANTHROPIC_API_KEY: ""
+      ARTEX_LLM_PROVIDER: openai
+      ARTEX_LLM_BASE_URL: http://10.231.1.1:4000/v1
+      ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
+      OPENAI_API_KEY: ${ARTEX_GW_TOKEN:?defina ARTEX_GW_TOKEN no .env}
+      ARTEX_LLM_PROXY: ""
+      ARTEX_LLM_PRIVATE_ENDPOINTS: "10.231.1.1:4000"
+      ARTEX_NOTIFY_PRIVATE_ENDPOINTS: ""
+      ARTEX_ADB_ENDPOINTS: ""
+
+  artex-runner:
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      ARTEX_HOST_WORKSPACE_ROOT: /opt/artex/src/data/tasks
+      ARTEX_HOST_AUDIT_ROOT: /opt/artex/src/data/egress-audit
+      ARTEX_WORKER_EXTRA_BINDS: ""
+      ARTEX_WORKER_EXTRA_BIND_ROOTS: ""
+      ARTEX_WORKER_KVM: ""
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.231.1.0/24
+          gateway: 10.231.1.1
+  egress-net:
+    ipam:
+      config:
+        - subnet: 10.231.2.0/24
+  runner-net:
+    ipam:
+      config:
+        - subnet: 10.231.3.0/24
+  capture-net:
+    ipam:
+      config:
+        - subnet: 10.231.4.0/24
+  db-net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.231.5.0/24

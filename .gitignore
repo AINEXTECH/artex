@@ -1,0 +1,31 @@
+# Segredos e estado — NUNCA comitar
+.env
+*.env
+!*.env.example
+**/keys/
+*.key
+*.pem
+*.crt
+
+# Dados de execução do ARTEX (tarefas, achados, capturas, evidências)
+artex/data/
+**/screenshots/
+*.jsonl
+
+# Logs e backups
+*.log
+*.bak
+*.bak-*
+*.orig
+*.pre-*
+
+# Build / dependências
+**/node_modules/
+**/.next/
+**/__pycache__/
+*.pyc
+/artex/artex
+/artex/build-tmp/
+
+# SO / editor
+.DS_Store
